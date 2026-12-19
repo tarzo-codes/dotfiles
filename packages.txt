@@ -30,6 +30,18 @@ gtk4
 starship
 ddcutil
 
+# Shell (tarsh is built from github.com/tarzo-codes/Tarsh by install.sh)
+base-devel
+git
+fzf
+zoxide
+eza
+bat
+fd
+neovim
+yazi
+fastfetch
+
 # Theming, fonts, keyring
 qt6ct
 ttf-jetbrains-mono-nerd

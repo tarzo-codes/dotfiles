@@ -32,13 +32,26 @@ backup ~/.local/state/noctalia/settings.toml
 sed "s#@HOME@#$HOME#g" "$HERE/state/noctalia/settings.toml" > ~/.local/state/noctalia/settings.toml
 link "$HERE/config/noctalia-shell/env.bash" ~/.config/noctalia-shell/env.bash
 
+say "Shell: tarsh, Starship prompt, fastfetch"
+link "$HERE/config/tarsh/tarshrc"  ~/.config/tarsh/tarshrc
+link "$HERE/config/tarsh/config.t" ~/.config/tarsh/config.t
+link "$HERE/config/fastfetch/config.jsonc" ~/.config/fastfetch/config.jsonc
+link "$HERE/config/fastfetch/mini.jsonc"   ~/.config/fastfetch/mini.jsonc
+# Copied, not linked: noctalia-shell-colors rewrites it when the colours change.
+backup ~/.config/starship.toml
+cp "$HERE/config/starship.toml" ~/.config/starship.toml
+if ! command -v tarsh >/dev/null; then
+  [[ -d ~/Tarsh ]] || git clone https://github.com/tarzo-codes/Tarsh.git ~/Tarsh
+  (cd ~/Tarsh && ./install.sh --yes --default-shell)
+fi
+
 say "Scripts in ~/.local/bin"
 for f in "$HERE"/bin/*; do chmod +x "$f"; link "$f" ~/.local/bin/"$(basename "$f")"; done
 
 say "systemd user services"
 for f in "$HERE"/config/systemd/user/*.service; do link "$f" ~/.config/systemd/user/"$(basename "$f")"; done
 systemctl --user daemon-reload
-systemctl --user enable noctalia.service niri-autotile.service
+systemctl --user enable noctalia.service
 
 say "Login screen (greetd + Noctalia greeter)"
 if [[ -f /etc/greetd/config.toml ]] && ! cmp -s "$HERE/system/greetd/config.toml" /etc/greetd/config.toml; then
