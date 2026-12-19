@@ -1,0 +1,146 @@
+diff --git a/src/ui/mru.rs b/src/ui/mru.rs
+index d8ec6de..cd46103 100644
+--- a/src/ui/mru.rs
++++ b/src/ui/mru.rs
+@@ -1,5 +1,5 @@
+ use std::cell::RefCell;
+-use std::cmp::min;
++use std::cmp::{max, min};
+ use std::collections::HashMap;
+ use std::mem;
+ use std::rc::Rc;
+@@ -71,6 +71,12 @@ const PANEL_BORDER: i32 = 4;
+ /// Backdrop color behind the previews.
+ const BACKDROP_COLOR: Color32F = Color32F::new(0., 0., 0., 0.8);
+ 
++/// Size of the app icon drawn left of the window title (patch: mru-icons).
++const ICON_SIZE: f64 = 28.;
++
++/// Gap between the app icon and the window title.
++const ICON_GAP: f64 = 10.;
++
+ /// Font used to render the window titles.
+ const FONT: &str = "sans 14px";
+ 
+@@ -191,6 +197,7 @@ type MruTexture = TextureBuffer<GlesTexture>;
+ #[derive(Debug, Default)]
+ struct TitleTexture {
+     title: String,
++    app_id: Option<String>,
+     scale: f64,
+     texture: Option<Option<MruTexture>>,
+ }
+@@ -331,7 +338,14 @@ impl Thumbnail {
+         with_toplevel_role(mapped.toplevel(), |role| {
+             role.title
+                 .as_ref()
+-                .and_then(|title| self.title_texture.borrow_mut().get(renderer, title, scale))
++                .and_then(|title| {
++                    self.title_texture.borrow_mut().get(
++                        renderer,
++                        title,
++                        self.app_id.as_deref(),
++                        scale,
++                    )
++                })
+         })
+     }
+ 
+@@ -1632,15 +1646,22 @@ impl Inner {
+ }
+ 
+ impl TitleTexture {
+-    fn get(&mut self, renderer: &mut GlesRenderer, title: &str, scale: f64) -> Option<MruTexture> {
+-        if self.title != title || self.scale != scale {
++    fn get(
++        &mut self,
++        renderer: &mut GlesRenderer,
++        title: &str,
++        app_id: Option<&str>,
++        scale: f64,
++    ) -> Option<MruTexture> {
++        if self.title != title || self.scale != scale || self.app_id.as_deref() != app_id {
+             self.texture = None;
+             self.title = title.to_owned();
++            self.app_id = app_id.map(str::to_owned);
+             self.scale = scale;
+         }
+ 
+         self.texture
+-            .get_or_insert_with(|| generate_title_texture(renderer, title, scale).ok())
++            .get_or_insert_with(|| generate_title_texture(renderer, title, app_id, scale).ok())
+             .clone()
+     }
+ 
+@@ -1653,9 +1674,29 @@ impl TitleTexture {
+     }
+ }
+ 
++/// Loads the app icon prepared by the `niri-mru-icons` helper:
++/// `$XDG_CACHE_HOME/niri-mru-icons/<app-id>.bgra`, a square of raw premultiplied
++/// BGRA pixels (cairo ARGB32). Returns the pixels and the side length.
++fn load_mru_icon(app_id: Option<&str>) -> Option<(Vec<u8>, i32)> {
++    let app_id = app_id?;
++    if app_id.is_empty() || app_id.contains('/') {
++        return None;
++    }
++    let cache = std::env::var_os("XDG_CACHE_HOME")
++        .map(std::path::PathBuf::from)
++        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))?;
++    let data = std::fs::read(cache.join("niri-mru-icons").join(format!("{app_id}.bgra"))).ok()?;
++    let side = ((data.len() / 4) as f64).sqrt() as usize;
++    if side == 0 || side > 512 || side * side * 4 != data.len() {
++        return None;
++    }
++    Some((data, side as i32))
++}
++
+ fn generate_title_texture(
+     renderer: &mut GlesRenderer,
+     title: &str,
++    app_id: Option<&str>,
+     scale: f64,
+ ) -> anyhow::Result<MruTexture> {
+     let _span = tracy_client::span!("mru::generate_title_texture");
+@@ -1673,15 +1714,37 @@ fn generate_title_texture(
+     layout.set_font_description(Some(&font));
+     layout.set_text(title);
+ 
+-    let (width, height) = layout.pixel_size();
+-    ensure!(width > 0 && height > 0);
++    let (text_w, text_h) = layout.pixel_size();
++    ensure!(text_w > 0 && text_h > 0);
++
++    let icon = load_mru_icon(app_id);
++    let icon_px = (ICON_SIZE * scale).round() as i32;
++    let (icon_w, gap) = if icon.is_some() {
++        (icon_px, (ICON_GAP * scale).round() as i32)
++    } else {
++        (0, 0)
++    };
+ 
+     // Guard against overly long window titles.
+-    let width = min(width, 16383);
+-    let height = min(height, 16383);
++    let width = min(icon_w + gap + text_w, 16383);
++    let height = min(max(text_h, if icon.is_some() { icon_px } else { 0 }), 16383);
+ 
+     let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
+     let cr = cairo::Context::new(&surface)?;
++
++    if let Some((data, side)) = icon {
++        let icon_surface =
++            ImageSurface::create_for_data(data, cairo::Format::ARgb32, side, side, side * 4)?;
++        cr.save()?;
++        cr.translate(0., f64::from(height - icon_px) / 2.);
++        cr.scale(f64::from(icon_px) / f64::from(side), f64::from(icon_px) / f64::from(side));
++        cr.set_source_surface(&icon_surface, 0., 0.)?;
++        cr.source().set_filter(cairo::Filter::Good);
++        cr.paint()?;
++        cr.restore()?;
++    }
++
++    cr.move_to(f64::from(icon_w + gap), f64::from(height - text_h) / 2.);
+     cr.set_source_rgb(1., 1., 1.);
+     pangocairo::functions::show_layout(&cr, &layout);
+ 

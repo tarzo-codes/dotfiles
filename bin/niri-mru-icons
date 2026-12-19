@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Prepare app icons for niri's Alt+Tab switcher (the patched niri build).
+
+For every open window, finds its app icon in your icon theme and writes it to
+~/.cache/niri-mru-icons/<app-id>.bgra (64x64 raw premultiplied BGRA), which the
+patched niri draws next to the window title under each live preview.
+
+Started by niri (spawn-at-startup). Run by hand any time: niri-mru-icons --once
+"""
+import json, os, subprocess, sys, warnings
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, Gtk  # noqa: E402
+
+SIDE = 64
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "niri-mru-icons")
+FALLBACK = "application-x-executable"
+
+Gtk.init()
+THEME = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+_apps = None
+
+
+def desktop_icon(app_id):
+    """Icon name/path from the app's .desktop file, matched the way docks do it."""
+    global _apps
+    for cand in (app_id, app_id.lower(), app_id.split(".")[-1].lower()):
+        try:
+            info = Gio.DesktopAppInfo.new(cand + ".desktop")
+        except TypeError:
+            info = None
+        if info and info.get_icon():
+            return info.get_icon()
+    if _apps is None:
+        _apps = Gio.AppInfo.get_all()
+    low = app_id.lower()
+    for info in _apps:
+        wm = (info.get_startup_wm_class() or "").lower() if hasattr(info, "get_startup_wm_class") else ""
+        did = (info.get_id() or "").lower().removesuffix(".desktop")
+        if low in (wm, did) or did.endswith("." + low):
+            if info.get_icon():
+                return info.get_icon()
+    return None
+
+
+def icon_path(app_id):
+    names = []
+    gicon = desktop_icon(app_id)
+    if isinstance(gicon, Gio.FileIcon):
+        p = gicon.get_file().get_path()
+        if p and os.path.exists(p):
+            return p
+    elif isinstance(gicon, Gio.ThemedIcon):
+        names += gicon.get_names()
+    names += [app_id, app_id.lower(), app_id.split(".")[-1].lower(), FALLBACK]
+    for name in names:
+        if THEME.has_icon(name):
+            paint = THEME.lookup_icon(name, None, SIDE, 1, Gtk.TextDirection.NONE, 0)
+            f = paint.get_file()
+            if f and f.get_path():
+                return f.get_path()
+    return None
+
+
+def write_icon(app_id):
+    path = icon_path(app_id)
+    if not path:
+        return False
+    try:
+        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, SIDE, SIDE, True)
+    except Exception:
+        return False
+    canvas = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, SIDE, SIDE)
+    canvas.fill(0)
+    pb.composite(canvas, (SIDE - pb.get_width()) // 2, (SIDE - pb.get_height()) // 2,
+                 pb.get_width(), pb.get_height(), (SIDE - pb.get_width()) // 2,
+                 (SIDE - pb.get_height()) // 2, 1, 1, GdkPixbuf.InterpType.BILINEAR, 255)
+    px, stride = canvas.get_pixels(), canvas.get_rowstride()
+    out = bytearray(SIDE * SIDE * 4)
+    for y in range(SIDE):
+        row = px[y * stride:y * stride + SIDE * 4]
+        for x in range(SIDE):
+            r, g, b, a = row[x * 4:x * 4 + 4]
+            i = (y * SIDE + x) * 4
+            out[i:i + 4] = bytes((b * a // 255, g * a // 255, r * a // 255, a))
+    os.makedirs(CACHE, exist_ok=True)
+    dst = os.path.join(CACHE, app_id + ".bgra")
+    with open(dst + ".tmp", "wb") as f:
+        f.write(out)
+    os.replace(dst + ".tmp", dst)
+    return True
+
+
+done = set()
+
+
+def handle(app_id):
+    if app_id and "/" not in app_id and app_id not in done:
+        done.add(app_id)
+        ok = write_icon(app_id)
+        print(("ok   " if ok else "miss ") + app_id, flush=True)
+
+
+def windows():
+    return json.loads(subprocess.check_output(["niri", "msg", "-j", "windows"]))
+
+
+if __name__ == "__main__":
+    for w in windows():
+        handle(w.get("app_id"))
+    if "--once" in sys.argv:
+        sys.exit()
+    with subprocess.Popen(["niri", "msg", "-j", "event-stream"], stdout=subprocess.PIPE, text=True) as p:
+        for line in p.stdout:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if "WindowOpenedOrChanged" in ev:
+                handle(ev["WindowOpenedOrChanged"]["window"].get("app_id"))
+            elif "WindowsChanged" in ev:
+                for w in ev["WindowsChanged"]["windows"]:
+                    handle(w.get("app_id"))

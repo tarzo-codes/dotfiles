@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Super+/ : Noctalia keybind cheatsheet (searchable). Falls back to niri's overlay
+# if the kenn/keybind-cheatsheet plugin isn't installed.
+noctalia msg panel-toggle kenn/keybind-cheatsheet:cheatsheet >/dev/null 2>&1 \
+  || niri msg action show-hotkey-overlay

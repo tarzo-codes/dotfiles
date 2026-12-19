@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Start/stop a screen recording.   record-toggle          -> pick a region
+#                                  record-toggle --full   -> whole focused output
+# Saves to ~/Videos/Recordings/. Run again to stop.
+if pkill -INT -x wf-recorder; then
+  notify-send -a Recorder "Recording saved" "~/Videos/Recordings"
+  exit 0
+fi
+dir=~/Videos/Recordings; mkdir -p "$dir"
+file="$dir/Recording $(date '+%Y-%m-%d %H-%M-%S').mp4"
+if [[ ${1-} == --full ]]; then
+  out=$(niri msg -j focused-output | python3 -c 'import json,sys;print(json.load(sys.stdin)["name"])')
+  args=(-o "$out")
+else
+  geom=$(slurp) || exit 0
+  args=(-g "$geom")
+fi
+notify-send -a Recorder "Recording…" "Press Super+Alt+R again to stop"
+exec wf-recorder "${args[@]}" --audio -f "$file"

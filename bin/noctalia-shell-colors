@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Make the shell prompt follow Noctalia's Material colours.
+
+Rewrites the colour palette in ~/.config/starship.toml from the colours Noctalia
+just generated (GTK4 + Ghostty templates). Starship re-reads its config on every
+prompt, so the next prompt in every open terminal picks it up.
+
+Noctalia runs this on colors_changed / theme_mode_changed / started (see
+[hooks] in Noctalia settings). Run it by hand any time: noctalia-shell-colors
+"""
+import os, re, sys, time
+
+HOME = os.path.expanduser("~")
+STARSHIP = os.environ.get("STARSHIP_CONFIG", f"{HOME}/.config/starship.toml")
+CSS = f"{HOME}/.config/gtk-4.0/noctalia.css"
+GHOSTTY = f"{HOME}/.config/ghostty/themes/noctalia"
+
+def hexrgb(h): h = h.lstrip("#"); return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+def rgbhex(c): return "#%02x%02x%02x" % tuple(max(0, min(255, round(v))) for v in c)
+def mix(a, b, t): return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+def read_colors():
+    css = open(CSS).read()
+    def g(name, default):
+        m = re.search(rf"@define-color {name} (#[0-9a-fA-F]{{6}})", css)
+        return hexrgb(m.group(1) if m else default)
+    gh = {}
+    if os.path.exists(GHOSTTY):
+        for line in open(GHOSTTY):
+            m = re.match(r"\s*palette\s*=\s*(\d+)=(#[0-9a-fA-F]{6})", line)
+            if m: gh[int(m.group(1))] = hexrgb(m.group(2))
+    c = dict(bg=g("window_bg_color", "#101419"), card=g("card_bg_color", "#1c2025"),
+             fg=g("window_fg_color", "#e0e2ea"), primary=g("accent_bg_color", "#a1c9ff"),
+             on_primary=g("accent_fg_color", "#00325b"), error=g("error_bg_color", "#ffb4ab"))
+    gp = lambda i, d: gh.get(i, hexrgb(d))
+    c.update(variant=gp(7, "#c0c7d3"), outline=gp(8, "#8b919d"), outline_variant=gp(0, "#414751"),
+             tertiary=gp(4, "#eeb1ff"), secondary=gp(3, "#bfc3f1"), cyan=gp(5, "#8bcff3"),
+             teal=gp(6, "#98cfd8"), pink=gp(12, "#ffc7e5"), light_error=gp(9, "#ffcbc5"))
+    return c
+
+def palette(c):
+    return {
+        "crust": mix(c["bg"], (0, 0, 0), 0.25), "mantle": c["bg"], "surface": c["card"],
+        "surface2": mix(c["card"], c["fg"], 0.08), "border": c["outline_variant"],
+        "text": c["fg"], "subtext": c["variant"], "muted": c["outline"],
+        "mint": c["primary"], "on_mint": c["on_primary"],
+        "mint_tint": mix(c["on_primary"] if sum(c["bg"]) < 384 else c["bg"], c["primary"], 0.22),
+        "violet": c["tertiary"], "violet_tint": mix(c["bg"], c["tertiary"], 0.18),
+        "blue": c["cyan"], "pink": c["pink"], "red": c["error"], "orange": c["light_error"],
+        "yellow": c["secondary"], "green": c["teal"],
+    }
+
+def update_starship(pal):
+    s = open(STARSHIP).read()
+    m = re.search(r"(?ms)^\[palettes\.(\w+)\]\n(.*?)(?=^\[|\Z)", s)
+    if not m:
+        sys.exit(f"no [palettes.*] block in {STARSHIP}")
+    body = m.group(2)
+    for k, v in pal.items():
+        body, n = re.subn(rf"(?m)^(\s*{k}\s*=\s*)\"#[0-9a-fA-F]{{6}}\"", rf'\g<1>"{rgbhex(v)}"', body)
+        if not n:
+            body = body.rstrip("\n") + f'\n{k} = "{rgbhex(v)}"\n'
+    s = s[:m.start(2)] + body + s[m.end(2):]
+    s = re.sub(r"(?m)^# Nocturne prompt.*$",
+               "# Prompt colours follow Noctalia (rewritten by ~/.local/bin/noctalia-shell-colors)", s)
+    tmp = STARSHIP + ".tmp"
+    open(tmp, "w").write(s); os.replace(tmp, STARSHIP)
+
+if __name__ == "__main__":
+    time.sleep(float(os.environ.get("DELAY", "0.5")))   # let Noctalia finish writing its templates
+    update_starship(palette(read_colors()))

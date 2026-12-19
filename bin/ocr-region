@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Select a screen region, read its text with tesseract, copy it to the clipboard.
+set -euo pipefail
+region=$(slurp) || exit 0
+text=$(grim -g "$region" - | tesseract stdin stdout -l eng 2>/dev/null)
+[[ -n ${text//[[:space:]]/} ]] || { notify-send -a OCR "OCR" "No text found"; exit 0; }
+printf '%s' "$text" | wl-copy
+notify-send -a OCR "Text copied" "$(printf '%s' "$text" | head -c 200)"

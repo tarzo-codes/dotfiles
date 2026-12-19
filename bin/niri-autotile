@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""niri-autotile — make niri's scrolling layout behave like a tiling layout.
+
+  1 window on a workspace  -> fills the screen
+  2 windows                -> side by side, 50/50
+  3+ windows               -> new window stacks into the neighbouring column
+                              (so the screen never scrolls; like master + stack)
+  closing a window         -> the rest re-fill the screen
+
+Only reacts to windows opening, closing or moving workspace, so manual resizes
+(Super+Minus/Equal, Super+Ctrl+R) are left alone until the next open/close.
+Pause it:  systemctl --user stop niri-autotile    Resume: ... start
+"""
+import json, subprocess, sys, time
+
+def niri(*args):
+    return subprocess.run(["niri", "msg", *args], capture_output=True, text=True)
+
+def windows():
+    r = niri("-j", "windows")
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return []
+
+def tiled_on(ws_id):
+    out = []
+    for w in windows():
+        pos = (w.get("layout") or {}).get("pos_in_scrolling_layout")
+        if w.get("workspace_id") == ws_id and not w.get("is_floating") and pos:
+            out.append((pos[0], pos[1], w["id"]))
+    return out
+
+def columns(tiles):
+    cols = {}
+    for col, row, wid in tiles:
+        cols.setdefault(col, []).append(wid)
+    return [cols[c] for c in sorted(cols)]
+
+def width(wid, change):
+    niri("action", "set-window-width", "--id", str(wid), change)
+
+def rebalance(ws_id):
+    cols = columns(tiled_on(ws_id))
+    if len(cols) == 1 and len(cols[0]) >= 2:   # left column closed: un-stack into halves
+        niri("action", "consume-or-expel-window-right", "--id", str(cols[0][-1]))
+        time.sleep(0.03)
+        cols = columns(tiled_on(ws_id))
+    if len(cols) == 1:
+        width(cols[0][0], "100%")
+    elif len(cols) == 2:
+        for c in cols:
+            width(c[0], "50%")
+
+def on_new(wid, ws_id):
+    time.sleep(0.05)                       # let niri place the window first
+    cols = columns(tiled_on(ws_id))
+    if len(cols) >= 3 and not any(wid in c and len(c) > 1 for c in cols):
+        niri("action", "consume-or-expel-window-left", "--id", str(wid))
+        time.sleep(0.03)
+    rebalance(ws_id)
+
+def main():
+    seen = {}                              # window id -> workspace id
+    for w in windows():
+        seen[w["id"]] = w.get("workspace_id")
+    proc = subprocess.Popen(["niri", "msg", "-j", "event-stream"],
+                            stdout=subprocess.PIPE, text=True, bufsize=1)
+    for line in proc.stdout:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if "WindowOpenedOrChanged" in ev:
+            w = ev["WindowOpenedOrChanged"]["window"]
+            wid, ws = w["id"], w.get("workspace_id")
+            if w.get("is_floating") or ws is None:
+                seen[wid] = ws
+                continue
+            if wid not in seen:
+                seen[wid] = ws
+                on_new(wid, ws)
+            elif seen[wid] != ws:          # moved to another workspace
+                old, seen[wid] = seen[wid], ws
+                if old is not None:
+                    rebalance(old)
+                on_new(wid, ws)
+        elif "WindowClosed" in ev:
+            ws = seen.pop(ev["WindowClosed"]["id"], None)
+            if ws is not None:
+                time.sleep(0.05)
+                rebalance(ws)
+    return proc.wait()
+
+if __name__ == "__main__":
+    sys.exit(main())

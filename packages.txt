@@ -1,0 +1,36 @@
+# Arch packages for this niri + Noctalia setup (all from the official repos).
+# Installed by install.sh with: pacman -S --needed
+
+# Compositor, shell, login screen
+niri
+xwayland-satellite
+noctalia
+noctalia-greeter
+greetd
+xdg-desktop-portal-gnome
+xdg-desktop-portal-gtk
+
+# Apps the keybinds launch
+ghostty
+nautilus
+btop
+
+# Helpers used by keybinds and scripts
+playerctl
+wf-recorder
+slurp
+grim
+tesseract
+tesseract-data-eng
+wl-clipboard
+libnotify
+hyprpicker
+python-gobject
+gtk4
+starship
+ddcutil
+
+# Theming, fonts, keyring
+qt6ct
+ttf-jetbrains-mono-nerd
+kwallet-pam
